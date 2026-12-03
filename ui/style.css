@@ -1,0 +1,51 @@
+/* Includes Preflight so controls do not keep browser default styles. */
+@import "tailwindcss";
+
+@theme {
+  --font-sans: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", "SF Mono", ui-monospace, Menlo, Consolas, monospace;
+  --color-canvas: #fafaf8;
+  --color-line: #e6e6df;
+  --color-line-strong: #d6d6cd;
+  --color-ink: #20231f;
+  --color-muted: #6c6c64;
+  --color-faint: #9a9a91;
+  --color-harbor: #0f3d5c;
+  --color-harbor-hover: #0b3049;
+  --color-sail: #7dd3fc;
+  --color-hull: #fbbf24;
+  --color-terminal: #12161a;
+}
+
+@layer base {
+  :root {
+    font-family: var(--font-sans);
+    color: var(--color-ink);
+    background: var(--color-canvas);
+    font-synthesis: none;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+  * {
+    box-sizing: border-box;
+  }
+  body {
+    margin: 0;
+    background: var(--color-canvas);
+  }
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+  }
+  code,
+  kbd,
+  pre,
+  samp {
+    font-family: var(--font-mono);
+  }
+  ::selection {
+    background: #cfe8f7;
+  }
+}
