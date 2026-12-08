@@ -24,14 +24,18 @@ export const boat = defineProvider({
     }),
   },
   async health({ account, fetch, signal }) {
-    const init = {
+    const init: RequestInit = {
       method: "GET",
       headers: { Authorization: `Bearer ${account.fields.token}`, Accept: "application/json" },
+      redirect: "manual",
       signal,
     };
 
     // Every key preset can list sandboxes, so this is the check that decides.
     const res = await fetch(`${BOAT_API_BASE}/sandboxes?limit=1`, init);
+    if (res.status >= 300 && res.status < 400) {
+      throw new Error("Boat API key check received an unexpected redirect.");
+    }
     const data = (await res.json().catch(() => undefined)) as { ok?: unknown } | undefined;
     if (!res.ok || data === undefined || data === null || data.ok === false) {
       if (res.status === 401) {
@@ -46,7 +50,7 @@ export const boat = defineProvider({
     // Identity is a bonus: sandbox-only keys may not read /me.
     try {
       const me = await fetch(`${BOAT_API_BASE}/me`, init);
-      if (!me.ok) return {};
+      if (!me.ok || (me.status >= 300 && me.status < 400)) return {};
       const body = (await me.json()) as { user?: Record<string, unknown> } & Record<string, unknown>;
       const user: Record<string, unknown> = body.user ?? body;
       const id = text(user.id);

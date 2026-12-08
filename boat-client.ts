@@ -90,6 +90,19 @@ function safeStatusMessage(status: number): string {
   }
 }
 
+function safeUpstreamError(value: unknown, fallback: string): string | undefined {
+  if (value === undefined || value === null || value === "") return undefined;
+  const record = asRecord(value);
+  if (record) {
+    const code = str(record.code);
+    if (code && code in SAFE_ERROR_MESSAGES) return SAFE_ERROR_MESSAGES[code];
+    if (code || str(record.message)) return fallback;
+    return undefined;
+  }
+  if (typeof value === "string") return SAFE_ERROR_MESSAGES[value] ?? fallback;
+  return fallback;
+}
+
 export class BoatApiError extends Error {
   readonly status: number;
   readonly code: string;
@@ -144,11 +157,19 @@ export async function boatRequest(
       ...options.headers,
       Authorization: `Bearer ${client.token}`,
     },
+    redirect: "manual",
     signal: client.signal,
   };
   if (options.body) init.body = JSON.stringify(options.body);
 
   const response = await client.fetch(url.toString(), init);
+  if (response.status >= 300 && response.status < 400) {
+    throw new BoatApiError({
+      status: response.status,
+      code: "unexpected_redirect",
+      message: "Boat API returned an unexpected redirect.",
+    });
+  }
   const raw = await response.text();
   let data: Record<string, unknown> | undefined;
   try {
@@ -258,7 +279,7 @@ export function normalizeSandbox(value: unknown): SandboxSummary {
     ip: str(raw.ip),
     sshEndpoint: str(raw.sshEndpoint),
     subdomain: str(raw.subdomain),
-    error: safeStr(raw.error),
+    error: safeUpstreamError(raw.error, "Boat reported a sandbox error."),
     labels: normalizeLabels(raw.labels),
   });
 }
@@ -288,7 +309,7 @@ export function normalizeSavedSnapshot(value: unknown): SavedSnapshotSummary {
     type: str(raw.type),
     sizeBytes: num(raw.sizeBytes),
     createdAt: str(raw.createdAt),
-    error: safeStr(raw.error),
+    error: safeUpstreamError(raw.error, "Boat reported a snapshot failure."),
   });
 }
 
@@ -327,7 +348,7 @@ export const VALID_SNAPSHOT_NAME = /^[a-z0-9][a-z0-9-]{0,62}$/;
 /** Scrub tokens from free-form text displayed in read responses. */
 export function scrubSecrets(text: string): string {
   return text
-    .replace(/_token=[^&#\s"']+/gi, "_token=[redacted]")
+    .replace(/(?<![A-Za-z0-9])(_?)token=[^&#\s"']+/gi, "$1token=[redacted]")
     .replace(/\b(boat|box)_[A-Za-z0-9_-]{8,}/g, "$1_[redacted]")
     .replace(/\bBearer\s+[^\s"']+/gi, "Bearer [redacted]");
 }

@@ -10,6 +10,8 @@ import type {
   getDashboard,
   getSandboxDetail,
   hostPort,
+  listCommandHistory,
+  listConversations,
   openDesktop,
   promptAgent,
   resumeSandbox,
@@ -18,6 +20,8 @@ import type {
   stopSandbox,
 } from "../index.js";
 import {
+  CommandHistoryResult,
+  ConversationsResult,
   DashboardData,
   DeleteSandboxResult,
   DesktopLinkResult,
@@ -40,8 +44,15 @@ import "./style.css";
 
 const client = createAppClient();
 
+/** Drop `undefined` fields: apps/client rejects inputs containing undefined values. */
+function defined<T extends object>(value: T): T {
+  return Object.fromEntries(Object.entries(value).filter(([, entry]) => entry !== undefined)) as T;
+}
+
 const dashboardRef = queryReference<typeof getDashboard>("getDashboard");
 const detailRef = queryReference<typeof getSandboxDetail>("getSandboxDetail");
+const commandHistoryRef = queryReference<typeof listCommandHistory>("listCommandHistory");
+const conversationsRef = queryReference<typeof listConversations>("listConversations");
 
 const ops = {
   createSandbox: mutationReference<typeof createSandbox>("createSandbox"),
@@ -528,7 +539,7 @@ function App() {
     async (sandboxId: string, vnc: boolean) => {
       const result = await act(
         `desktop:${sandboxId}`,
-        () => client.mutate(ops.openDesktop, { sandboxId, vnc: vnc || undefined }, DesktopLinkResult),
+        () => client.mutate(ops.openDesktop, defined({ sandboxId, vnc: vnc || undefined }), DesktopLinkResult),
         (r) => (r.provisioning ? undefined : r.desktopUrl ? "Desktop link ready" : r.message),
       );
       if (result && selectionRef.current === sandboxId) setDesktop({ sandboxId, result, vnc });
@@ -550,7 +561,7 @@ function App() {
     (sandbox: { id: string; name: string }, type?: string) =>
       act(
         `resume:${sandbox.id}`,
-        () => client.mutate(ops.resumeSandbox, { sandboxId: sandbox.id, type: type || undefined }, SandboxMutationResult),
+        () => client.mutate(ops.resumeSandbox, defined({ sandboxId: sandbox.id, type: type || undefined }), SandboxMutationResult),
         (r) => r.message ?? `Resuming ${sandbox.name || sandbox.id}${type ? ` as ${type}` : ""}`,
       ),
     [act],
@@ -577,7 +588,7 @@ function App() {
     (sandboxId: string, change: { ttlSeconds?: number; noAutoStop?: boolean }) =>
       act(
         change.noAutoStop ? `noautostop:${sandboxId}` : `extend:${sandboxId}`,
-        () => client.mutate(ops.extendSandbox, { sandboxId, ...change }, SandboxMutationResult),
+        () => client.mutate(ops.extendSandbox, defined({ sandboxId, ...change }), SandboxMutationResult),
         () => (change.noAutoStop ? "Auto-stop turned off" : "Auto-stop extended by 1 hour"),
       ),
     [act],
@@ -1228,14 +1239,14 @@ function CreateSandboxModal({
     if (saving) return;
     setSaving(true);
     setFailure(undefined);
-    const body = {
+    const body = defined({
       name: name.trim() || undefined,
       type: size,
       ttlSeconds: autoStop ?? undefined,
       noAutoStop: autoStop === null ? true : undefined,
       from: from || undefined,
       environment: environment.trim() || undefined,
-    };
+    });
     const serialized = JSON.stringify(body);
     const idempotencyKey =
       retryKeyRef.current?.payload === serialized ? retryKeyRef.current.key : crypto.randomUUID();
@@ -1746,15 +1757,12 @@ function Inspector({
             act={act}
             busy={isBusy(`prompt:${sandbox.id}`)}
             disabled={!liveState}
-            conversations={detail?.conversations ?? []}
-            conversationsAvailable={detail?.conversationsAvailable}
             now={now}
           />
         </div>
         <div hidden={tab !== "activity"}>
           <SandboxHistory
-            commands={detail?.commands ?? []}
-            commandsAvailable={detail?.commandsAvailable}
+            sandboxId={sandbox.id}
             activity={detail?.recentActivity ?? []}
             now={now}
             loading={!detail && !liveDetail.error}
@@ -1893,13 +1901,13 @@ function CommandRunner({ sandboxId, act, busy, disabled }: { sandboxId: string; 
     const output = await act(`command:${sandboxId}`, () =>
       client.mutate(
         ops.runCommand,
-        {
+        defined({
           sandboxId,
           command: text,
           cwd: cwd.trim() || undefined,
           timeoutSeconds: detached ? undefined : seconds,
           detached: detached || undefined,
-        },
+        }),
         RunCommandResult,
       ),
     );
@@ -2036,7 +2044,7 @@ function PortExposer({ sandboxId, act, busy, disabled }: { sandboxId: string; ac
           const hosted = await act(`port:${sandboxId}`, () =>
             client.mutate(
               ops.hostPort,
-              { sandboxId, port: portNumber, isPublic, localhost: localhost || undefined, title: title.trim() || undefined },
+              defined({ sandboxId, port: portNumber, isPublic, localhost: localhost || undefined, title: title.trim() || undefined }),
               HostPortResult,
             ),
           );
@@ -2141,23 +2149,48 @@ function AgentPrompt({
   act,
   busy,
   disabled,
-  conversations,
-  conversationsAvailable,
   now,
 }: {
   sandboxId: string;
   act: Act;
   busy: boolean;
   disabled: boolean;
-  conversations: readonly ConversationEntry[];
-  conversationsAvailable: boolean | undefined;
   now: number;
 }) {
   const [prompt, setPrompt] = useState("");
   const [provider, setProvider] = useState("");
   const [model, setModel] = useState("");
   const [result, setResult] = useState<PromptAgentResult>();
+  const [conversations, setConversations] = useState<readonly ConversationEntry[]>();
+  const [convLoading, setConvLoading] = useState(false);
+  const [convError, setConvError] = useState<string>();
+  const convSeq = useRef(0);
   const ids = useId();
+
+  useEffect(() => {
+    convSeq.current += 1;
+    setConversations(undefined);
+    setConvLoading(false);
+    setConvError(undefined);
+    return () => {
+      convSeq.current += 1;
+    };
+  }, [sandboxId]);
+
+  const loadConversations = async () => {
+    const mine = ++convSeq.current;
+    setConvLoading(true);
+    setConvError(undefined);
+    try {
+      const data = await client.query(conversationsRef, { sandboxId }, ConversationsResult);
+      if (mine !== convSeq.current) return;
+      setConversations(data.conversations);
+    } catch (error) {
+      if (mine === convSeq.current) setConvError(errorMessage(error));
+    } finally {
+      if (mine === convSeq.current) setConvLoading(false);
+    }
+  };
 
   return (
     <div className="space-y-4">
@@ -2170,7 +2203,7 @@ function AgentPrompt({
           const queued = await act(`prompt:${sandboxId}`, () =>
             client.mutate(
               ops.promptAgent,
-              { sandboxId, prompt: text, provider: provider || undefined, model: model.trim() || undefined },
+              defined({ sandboxId, prompt: text, provider: provider || undefined, model: model.trim() || undefined }),
               PromptAgentResult,
             ),
           );
@@ -2254,13 +2287,43 @@ function AgentPrompt({
       )}
 
       <div>
-        <SectionTitle>Conversations</SectionTitle>
-        {conversations.length === 0 ? (
-          <p className="m-0 text-[12.5px] text-faint">
-            {conversationsAvailable === false
-              ? "Agent conversations unavailable right now."
-              : "No agent conversations yet."}
+        <SectionTitle
+          aside={
+            <div className="flex items-center gap-1.5">
+              {conversations !== undefined && (
+                <button
+                  type="button"
+                  className={btnSm}
+                  onClick={() => {
+                    convSeq.current += 1;
+                    setConvLoading(false);
+                    setConversations(undefined);
+                    setConvError(undefined);
+                  }}
+                >
+                  Hide
+                </button>
+              )}
+              <button type="button" className={btnSm} disabled={convLoading} onClick={() => void loadConversations()}>
+                {convLoading && <Spinner className="h-3 w-3" />}
+                {conversations === undefined ? "Load conversations" : "Refresh"}
+              </button>
+            </div>
+          }
+        >
+          Conversations
+        </SectionTitle>
+        {convError && (
+          <p className="mb-2 mt-0 rounded-md border border-[#ecd3cd] bg-[#fbf1ee] px-3 py-2 text-[12px] text-[#a2372a]">
+            {convError}
           </p>
+        )}
+        {conversations === undefined && !convError ? (
+          <p className="m-0 rounded-md border border-[#ebdcb9] bg-[#fdfaf2] px-3 py-2 text-[12px] text-[#7a5210]">
+            Not loaded automatically because conversation previews can contain sensitive prompts. Loading asks for approval.
+          </p>
+        ) : conversations === undefined ? null : conversations.length === 0 ? (
+          <p className="m-0 text-[12.5px] text-faint">No agent conversations yet.</p>
         ) : (
           <ul className="m-0 list-none divide-y divide-line rounded-lg border border-line p-0">
             {conversations.map((conversation) => (
@@ -2292,18 +2355,46 @@ function AgentPrompt({
 }
 
 function SandboxHistory({
-  commands,
-  commandsAvailable,
+  sandboxId,
   activity,
   now,
   loading,
 }: {
-  commands: readonly CommandHistoryEntry[];
-  commandsAvailable: boolean | undefined;
+  sandboxId: string;
   activity: readonly ActivityEntry[];
   now: number;
   loading: boolean;
 }) {
+  const [commands, setCommands] = useState<readonly CommandHistoryEntry[]>();
+  const [cmdLoading, setCmdLoading] = useState(false);
+  const [cmdError, setCmdError] = useState<string>();
+  const cmdSeq = useRef(0);
+
+  useEffect(() => {
+    cmdSeq.current += 1;
+    setCommands(undefined);
+    setCmdLoading(false);
+    setCmdError(undefined);
+    return () => {
+      cmdSeq.current += 1;
+    };
+  }, [sandboxId]);
+
+  const loadHistory = async () => {
+    const mine = ++cmdSeq.current;
+    setCmdLoading(true);
+    setCmdError(undefined);
+    try {
+      const data = await client.query(commandHistoryRef, { sandboxId, limit: 25 }, CommandHistoryResult);
+      if (mine !== cmdSeq.current) return;
+      setCommands(data.commands);
+    } catch (error) {
+      if (mine === cmdSeq.current) setCmdError(errorMessage(error));
+    } finally {
+      if (mine === cmdSeq.current) setCmdLoading(false);
+    }
+  };
+
   if (loading) {
     return (
       <div className="flex items-center gap-2 text-[12.5px] text-muted">
@@ -2314,13 +2405,43 @@ function SandboxHistory({
   return (
     <div className="space-y-5">
       <div>
-        <SectionTitle aside={<span className="text-[11px] text-faint">from Boat</span>}>Command history</SectionTitle>
-        {commands.length === 0 ? (
-          <p className="m-0 text-[12.5px] text-faint">
-            {commandsAvailable === false
-              ? "Command history unavailable right now."
-              : "No commands have run in this sandbox yet."}
+        <SectionTitle
+          aside={
+            <div className="flex items-center gap-1.5">
+              {commands !== undefined && (
+                <button
+                  type="button"
+                  className={btnSm}
+                  onClick={() => {
+                    cmdSeq.current += 1;
+                    setCmdLoading(false);
+                    setCommands(undefined);
+                    setCmdError(undefined);
+                  }}
+                >
+                  Hide
+                </button>
+              )}
+              <button type="button" className={btnSm} disabled={cmdLoading} onClick={() => void loadHistory()}>
+                {cmdLoading && <Spinner className="h-3 w-3" />}
+                {commands === undefined ? "Load command history" : "Refresh"}
+              </button>
+            </div>
+          }
+        >
+          Command history
+        </SectionTitle>
+        {cmdError && (
+          <p className="mb-2 mt-0 rounded-md border border-[#ecd3cd] bg-[#fbf1ee] px-3 py-2 text-[12px] text-[#a2372a]">
+            {cmdError}
           </p>
+        )}
+        {commands === undefined && !cmdError ? (
+          <p className="m-0 rounded-md border border-[#ebdcb9] bg-[#fdfaf2] px-3 py-2 text-[12px] text-[#7a5210]">
+            Not loaded automatically because command text can hold sensitive arguments. Loading asks for approval.
+          </p>
+        ) : commands === undefined ? null : commands.length === 0 ? (
+          <p className="m-0 text-[12.5px] text-faint">No commands have run in this sandbox yet.</p>
         ) : (
           <ul className="m-0 list-none divide-y divide-line rounded-lg border border-line p-0">
             {commands.map((entry) => (

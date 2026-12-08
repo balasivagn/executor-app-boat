@@ -18,15 +18,17 @@ Use the curated root tools first. Use `api.boat.*` for everything else.
   key when retrying, so a retry does not create a second sandbox.
 - **Deletion is permanent.** `deleteSandbox` removes the sandbox's stored data.
 - **Commands are not retried.** A failed `runCommand` may still have run. Check before sending it again.
-- All 11 curated mutations (including `openDesktop`) ask for approval before running.
+- All 11 curated mutations (`createSandbox`, `stopSandbox`, `resumeSandbox`, `forkSandbox`, `extendSandbox`, `deleteSandbox`, `runCommand`, `hostPort`, `openDesktop`, `promptAgent`, `saveSnapshot`), the 2 sensitive curated reads (`listCommandHistory`, `listConversations`), every `api.boat.*` write, and the 20 sensitive `api.boat.*` reads ask for approval before running.
 
 ## Curated tools
 
 | Tool | Does |
 |---|---|
 | `getDashboard` | Sandboxes (up to 100), plan limits, saved snapshots, recent activity |
-| `getSandboxDetail` | One sandbox, its command history, agent conversations, activity |
+| `getSandboxDetail` | One sandbox and its recent app activity |
 | `listSandboxes` | Filter by `state` or `namePrefix`; page with `cursor` and `limit` |
+| `listCommandHistory` | Recent commands run in a sandbox (`[approval]`) |
+| `listConversations` | Agent conversations in a sandbox (`[approval]`) |
 | `getLimits` | Plan limits and usage |
 | `listActivity` | Actions taken through this app, optionally for one `sandboxId` |
 | `createSandbox` | `name`, `type`, `ttlSeconds` or `noAutoStop`, `from`, `environment`, `noEnv`, required `idempotencyKey` |
@@ -45,43 +47,41 @@ The activity log stores only fixed action summaries and validated sandbox IDs (n
 
 ## Other operations: `api.boat.*`
 
-Generated from Boat's OpenAPI spec (verified via `openapiToolNames`). Reads run directly; writes ask for approval. You can also discover every tool under `api` dynamically with `search` or inspect schemas with `describe` before calling.
+Generated from Boat's OpenAPI spec (verified via `openapiToolNames`). Writes and sensitive reads (marked `[approval]`: file reads/searches, snapshot trees/downloads, command status/history/logs, processes, events, conversations, prompt status, CI logs, secrets, API keys, and key rewraps) ask for approval. Live stream routes (`eventsStream`, `attachCommand`) are excluded; use `events` and `commandStatus`. You can discover every tool under `api` dynamically with `search` or inspect schemas with `describe` before calling.
 
-- **Files:** `readFile`, `writeFile`, `deleteFile`, `listFiles`, `getFileInfo`, `searchFiles`,
-  `findInFiles`, `replaceInFiles`, `createFolder`, `moveFile`, `setFilePermissions`,
-  `createUploadUrl`, `createDownloadUrl`, `artifact`
-- **Commands and processes:** `commandStatus` (poll a detached command), `stopCommand`,
-  `getCommand`, `commandLogs`, `processes`
-- **Agent runs:** `promptRunStatus`, `events`, `steer`, `interrupt`
-- **Sandbox extras:** `recover`, `share`, `unshare`, `getStop`, `usage`
+- **Files:** `readFile` [approval], `writeFile`*, `deleteFile`*, `listFiles` [approval], `getFileInfo`, `searchFiles` [approval],
+  `findInFiles` [approval], `replaceInFiles`*, `createFolder`*, `moveFile`*, `setFilePermissions`*,
+  `createUploadUrl`*, `createDownloadUrl`*, `artifact` [approval]
+- **Commands and processes:** `commandStatus` [approval], `stopCommand`*,
+  `getCommand` [approval], `commandLogs` [approval], `processes` [approval]
+- **Agent runs:** `promptRunStatus` [approval], `events` [approval], `steer`*, `interrupt`*
+- **Sandbox extras:** `recover`*, `share`*, `unshare`*, `getStop`, `usage`
 - **Snapshots:** `listSnapshots`, `listSandboxSnapshots`, `getLatestSandboxSnapshot`,
-  `getSnapshotTree`, `getSnapshotFile`, `getSnapshotDownload`, `deleteSnapshot`,
-  `deleteSandboxSnapshots`
-- **Saved snapshots:** `getSavedSnapshot`, `deleteSavedSnapshot`, `listSnapshotShares`,
-  `createSnapshotShare`, `revokeSnapshotShare`
-- **Environments:** `environments`, `createEnvironment`, `updateEnvironment`, `deleteEnvironment`,
-  `upgradeEnvironment`, `setEnvironmentVar`, `deleteEnvironmentVar`, `setEnvironmentSecretFile`,
-  `deleteEnvironmentSecretFile`, `addEnvironmentRepo`, `deleteEnvironmentRepo`
-- **Secrets and repos:** `secrets`, `updateSecrets`, `repos`, `selectRepo`
-- **SSH:** `sshKey` (adds access for one sandbox)
-- **Network:** `getNetworkPolicy`, `setNetworkPolicy`, `getCallerAddress`
-- **AI credential profiles:** `listCredentialProfiles`, `createCredentialProfile`,
-  `updateCredentialProfile`, `deleteCredentialProfile`, `setCredentialProfileKey`,
-  `deleteCredentialProfileKey`, `listCredentialAccounts`, `addCredentialAccount`,
-  `switchCredentialAccount`, `deleteCredentialAccount`, `setCredentialProfileCustomApi`,
-  `deleteCredentialProfileCustomApi`
-- **AI usage:** `getAiUsage`, `getSandboxAiUsage`, `setSandboxAiAccess`, `getAiProxy`, `updateAiProxy`
+  `getSnapshotTree` [approval], `getSnapshotFile` [approval], `getSnapshotDownload` [approval], `deleteSnapshot`*,
+  `deleteSandboxSnapshots`*
+- **Saved snapshots:** `getSavedSnapshot`, `deleteSavedSnapshot`*, `listSnapshotShares`,
+  `createSnapshotShare`*, `revokeSnapshotShare`*
+- **Environments:** `environments`, `createEnvironment`*, `updateEnvironment`*, `deleteEnvironment`*,
+  `upgradeEnvironment`*, `setEnvironmentVar`*, `deleteEnvironmentVar`*, `setEnvironmentSecretFile`*,
+  `deleteEnvironmentSecretFile`*, `addEnvironmentRepo`*, `deleteEnvironmentRepo`*
+- **Secrets and repos:** `secrets` [approval], `updateSecrets`*, `repos`, `selectRepo`*
+- **SSH:** `sshKey`* (adds access for one sandbox)
+- **Network:** `getNetworkPolicy`, `setNetworkPolicy`*, `getCallerAddress`
+- **AI credential profiles:** `listCredentialProfiles`, `createCredentialProfile`*,
+  `updateCredentialProfile`*, `deleteCredentialProfile`*, `setCredentialProfileKey`*,
+  `deleteCredentialProfileKey`*, `listCredentialAccounts`, `addCredentialAccount`*,
+  `switchCredentialAccount`*, `deleteCredentialAccount`*, `setCredentialProfileCustomApi`*,
+  `deleteCredentialProfileCustomApi`*
+- **AI usage:** `getAiUsage`, `getSandboxAiUsage`, `setSandboxAiAccess`*, `getAiProxy`, `updateAiProxy`*
 - **Deletion operations:** `getDeletionOperation` (follow `deleteSandbox` with its `operationId`)
-- **Account:** `me`, `limits`, `apiKeys`, `createScopedApiKey`, `rotateApiKey`, `revokeApiKey`,
-  `apiKeyUsage`, `listOrganizations`, `updateOrganization`, `setActiveOrganization`,
-  `getDataRetention`, `updateDataRetention`
-- **Webhooks and telemetry:** `listWebhooks`, `createWebhook`, `getWebhook`, `updateWebhook`,
-  `deleteWebhook`, `rotateWebhookSigningSecret`, `getTelemetry`, `setTelemetry`, `deleteTelemetry`
-- **CI:** `getCiOverview`, `getCiJob`, `getCiJobLog`, `connectCiGithub`, `setCiPublicRepos`
+- **Account:** `me`, `limits`, `apiKeys` [approval], `createScopedApiKey`*, `rotateApiKey`*, `revokeApiKey`*,
+  `apiKeyUsage`, `listOrganizations`, `updateOrganization`*, `setActiveOrganization`*,
+  `getDataRetention`, `updateDataRetention`*, `listCustomerKeyRewraps` [approval]
+- **Webhooks and telemetry:** `listWebhooks`, `createWebhook`*, `getWebhook`, `updateWebhook`*,
+  `deleteWebhook`*, `rotateWebhookSigningSecret`*, `getTelemetry`, `setTelemetry`*, `deleteTelemetry`*
+- **CI:** `getCiOverview`, `getCiJob`, `getCiJobLog` [approval], `connectCiGithub`*, `setCiPublicRepos`*
 
-Each name is used as `api.boat.<name>`, for example `api.boat.listFiles`. `eventsStream` and
-`attachCommand` are live streams and do not suit a single tool call; use `events` and
-`commandStatus`.
+Each name is used as `api.boat.<name>`, for example `api.boat.listFiles`.
 
 ## Key limits: `ci` or `admin`
 

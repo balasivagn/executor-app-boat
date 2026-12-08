@@ -7,6 +7,7 @@ import {
   object,
   query,
   record,
+  renameTools,
   router,
   string,
   withApprovals,
@@ -44,6 +45,8 @@ import { boatOpenapiOptions } from "./openapi.js";
 import { boat } from "./provider.js";
 import {
   ActivityEntry,
+  CommandHistoryResult,
+  ConversationsResult,
   DashboardData,
   DeleteSandboxResult,
   DesktopLinkResult,
@@ -217,45 +220,55 @@ export const getDashboard = query(
 
 export const getSandboxDetail = query(
   {
-    description: "One sandbox with its command history, agent conversations and recent activity.",
+    description: "One sandbox with its recent app activity.",
     input: object({ sandboxId: sandboxId() }),
     output: SandboxDetailData,
   },
   async (context: Query, input): Promise<SandboxDetailData> => {
-    const api = client(context);
-    const [info, commandsRes, conversationsRes] = await Promise.all([
-      boatRequest(api, sandboxPath(input.sandboxId)),
-      optional(
-        context.signal,
-        async () => {
-          const data = await boatRequest(api, sandboxPath(input.sandboxId, "/command-history"), {
-            query: { limit: 25 },
-          });
-          return { available: true, items: asRecords(data.commands).map(normalizeCommandHistory) };
-        },
-        () => ({ available: false, items: [] }),
-      ),
-      optional(
-        context.signal,
-        async () => {
-          const data = await boatRequest(api, sandboxPath(input.sandboxId, "/conversations"));
-          return { available: true, items: asRecords(data.conversations).map(normalizeConversation) };
-        },
-        () => ({ available: false, items: [] }),
-      ),
-    ]);
+    const info = await boatRequest(client(context), sandboxPath(input.sandboxId));
     return {
       sandbox: normalizeSandbox(info.sandbox),
-      commands: commandsRes.items,
-      commandsAvailable: commandsRes.available,
-      conversations: conversationsRes.items,
-      conversationsAvailable: conversationsRes.available,
       recentActivity: readActivity(context.sql, context.user.accounts.boat.id, {
         sandboxId: input.sandboxId,
         limit: 25,
       }),
       fetchedAt: Date.now(),
     };
+  },
+);
+
+export const listCommandHistory = query(
+  {
+    description:
+      "Read recent commands run in a sandbox. Command text may contain sensitive arguments; requires approval.",
+    input: object({
+      sandboxId: sandboxId(),
+      limit: number({ description: "1 to 100, default 25" }).optional(),
+    }),
+    output: CommandHistoryResult,
+    approval: always(),
+  },
+  async (context: Query, input): Promise<CommandHistoryResult> => {
+    const limit =
+      input.limit === undefined ? 25 : Math.min(100, Math.max(1, Math.trunc(input.limit) || 1));
+    const data = await boatRequest(client(context), sandboxPath(input.sandboxId, "/command-history"), {
+      query: { limit },
+    });
+    return { commands: asRecords(data.commands).map(normalizeCommandHistory) };
+  },
+);
+
+export const listConversations = query(
+  {
+    description:
+      "Read recent agent conversations in a sandbox. Prompt previews may contain sensitive text; requires approval.",
+    input: object({ sandboxId: sandboxId() }),
+    output: ConversationsResult,
+    approval: always(),
+  },
+  async (context: Query, input): Promise<ConversationsResult> => {
+    const data = await boatRequest(client(context), sandboxPath(input.sandboxId, "/conversations"));
+    return { conversations: asRecords(data.conversations).map(normalizeConversation) };
   },
 );
 
@@ -743,11 +756,38 @@ export const saveSnapshot = mutation(
   },
 );
 
+const UNUSABLE_STREAM_TOOLS = new Set(["eventsStream", "attachCommand"]);
+
+const SENSITIVE_OPENAPI_READS = new Set([
+  "readFile",
+  "listFiles",
+  "searchFiles",
+  "findInFiles",
+  "getSnapshotTree",
+  "getSnapshotFile",
+  "getSnapshotDownload",
+  "artifact",
+  "commandStatus",
+  "commandHistory",
+  "getCommand",
+  "commandLogs",
+  "processes",
+  "events",
+  "conversations",
+  "promptRunStatus",
+  "getCiJobLog",
+  "secrets",
+  "apiKeys",
+  "listCustomerKeyRewraps",
+]);
+
 export default defineApp(requirements, async ({ user, cache, fetch, signal }) => ({
   tools: router({
     getDashboard,
     getSandboxDetail,
     listSandboxes,
+    listCommandHistory,
+    listConversations,
     getLimits,
     listActivity,
     createSandbox,
@@ -763,14 +803,20 @@ export default defineApp(requirements, async ({ user, cache, fetch, signal }) =>
     saveSnapshot,
     // Every other Boat endpoint, generated from Boat's own API definition.
     api: withApprovals(
-      liveOpenapiRouter({
-        ...boatOpenapiOptions,
-        cache,
-        fetch,
-        signal,
-        account: user?.accounts.boat,
-      }),
-      (tool) => (tool.kind === "mutation" ? always() : undefined),
+      renameTools(
+        liveOpenapiRouter({
+          ...boatOpenapiOptions,
+          cache,
+          fetch,
+          signal,
+          account: user?.accounts.boat,
+        }),
+        (name) => (UNUSABLE_STREAM_TOOLS.has(name.split(".").pop() ?? "") ? undefined : name),
+      ),
+      (tool, name) =>
+        tool.kind === "mutation" || SENSITIVE_OPENAPI_READS.has(name.split(".").pop() ?? "")
+          ? always()
+          : undefined,
     ),
   }),
 }));

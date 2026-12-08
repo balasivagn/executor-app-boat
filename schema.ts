@@ -97,14 +97,20 @@ export type DashboardData = Infer<typeof DashboardData>;
 
 export const SandboxDetailData = object({
   sandbox: SandboxSummary,
-  commands: array(CommandHistoryEntry),
-  commandsAvailable: boolean(),
-  conversations: array(ConversationEntry),
-  conversationsAvailable: boolean(),
   recentActivity: array(ActivityEntry),
   fetchedAt: number(),
 });
 export type SandboxDetailData = Infer<typeof SandboxDetailData>;
+
+export const CommandHistoryResult = object({
+  commands: array(CommandHistoryEntry),
+});
+export type CommandHistoryResult = Infer<typeof CommandHistoryResult>;
+
+export const ConversationsResult = object({
+  conversations: array(ConversationEntry),
+});
+export type ConversationsResult = Infer<typeof ConversationsResult>;
 
 export const ListSandboxesResult = object({
   sandboxes: array(SandboxSummary),
